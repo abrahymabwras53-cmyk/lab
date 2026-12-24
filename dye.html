@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سجل الصباغة</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#eef1f8;color:#172033}
+header{background:linear-gradient(135deg,#312e81,#2563eb);color:#fff;padding:20px 16px 56px;text-align:center}
+h1{margin:0;font-size:24px}
+header p{margin:6px 0 0;opacity:.85;font-size:14px}
+main{max-width:640px;margin:-40px auto 0;padding:0 12px 24px}
+.card{background:#fff;border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 4px 16px #1720331a}
+h2{margin:0 0 6px;font-size:17px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+label{display:block;font-size:13px;font-weight:600;color:#475069;margin:10px 0 4px}
+input{width:100%;min-width:0;padding:12px;border:1.5px solid #d5daea;border-radius:10px;font-size:16px;font-family:inherit;background:#f9faff}
+input:focus{outline:0;border-color:#2563eb;background:#fff}
+button{border:0;border-radius:10px;padding:11px 14px;font-size:14px;font-weight:600;font-family:inherit;background:#e8ebf5;color:#172033;cursor:pointer}
+.main{background:#2563eb;color:#fff;width:100%;margin-top:14px;font-size:16px}
+.done{background:#15803d;color:#fff;flex:1}
+.del{background:#fde8e8;color:#b91c1c}
+.tabs{display:flex;gap:6px;background:#dfe3f1;padding:5px;border-radius:14px;margin-bottom:10px}
+.tabs button{flex:1;background:transparent}
+.tabs button.on{background:#fff;color:#2563eb;box-shadow:0 2px 6px #0002}
+#search{background:#fff;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.item{border-inline-start:6px solid #f59e0b}
+.item.ok{border-inline-start-color:#16a34a}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.top b{font-size:18px;overflow-wrap:anywhere}
+.badge{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#fef3c7;color:#92400e;white-space:nowrap}
+.ok .badge{background:#dcfce7;color:#166534}
+.info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0 8px}
+.info div{background:#f4f6fc;border-radius:10px;padding:8px;overflow-wrap:anywhere;font-weight:600}
+.info small{display:block;font-weight:400}
+small{color:#667085;font-size:12px}
+.empty{text-align:center;color:#667085;padding:30px}
+.tools button{flex:1}
+</style>
+</head>
+<body>
+<header><h1>🎨 سجل الصباغة</h1><p>متابعة طلبات الزباين</p><p id="sync"></p></header>
+<main>
+<div class="card" id="msg" hidden role="status"></div>
+
+<form id="form" class="card">
+  <h2>طلب جديد</h2>
+  <div class="grid">
+    <div><label for="customer">رقم الزبون</label><input id="customer" required inputmode="numeric"></div>
+    <div><label for="fabric">نوع القماش</label><input id="fabric" required list="fabrics"></div>
+    <div><label for="color">اللون</label><input id="color" required list="colors"></div>
+    <div><label for="dye">رقم الصبغة</label><input id="dye" required inputmode="numeric"></div>
+    <div><label for="machine">رقم الماكينة</label><input id="machine" required inputmode="numeric"></div>
+  </div>
+  <datalist id="fabrics"></datalist>
+  <datalist id="colors"></datalist>
+  <button class="main" id="save">إضافة</button>
+</form>
+
+<div class="tabs">
+  <button type="button" id="tabWait" class="on"></button>
+  <button type="button" id="tabDone"></button>
+</div>
+<input id="search" placeholder="بحث: رقم زبون، قماش، لون، صبغة، ماكينة">
+<div id="list" style="margin-top:10px"></div>
+
+<div class="row tools">
+  <button type="button" id="backup">حفظ نسخة احتياطية</button>
+  <button type="button" id="restore">استرجاع نسخة</button>
+  <button type="button" id="csv">تصدير إلى Excel</button>
+  <button type="button" id="signout">تسجيل خروج</button>
+  <input type="file" id="file" accept=".json" hidden>
+</div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+const app = initializeApp({
+  apiKey: "AIzaSyDXVnp5_vK92E6m1PZR03htuf64hRagaQc",
+  authDomain: "informant-a9b3c.firebaseapp.com",
+  projectId: "informant-a9b3c",
+  storageBucket: "informant-a9b3c.firebasestorage.app",
+  messagingSenderId: "247560870198",
+  appId: "1:247560870198:web:823f394221e5d763fd3b97"
+});
+const auth = getAuth(app);
+const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
+const orders = collection(db, 'dyeing', 'main', 'orders');
+const $ = id => document.getElementById(id);
+const FIELDS = ['customer', 'fabric', 'color', 'dye', 'machine'];
+let items = [], view = 'wait', editId = null;
+
+let ready = false, unsub = null;
+
+function say(text) {
+  $('msg').textContent = text;
+  $('msg').hidden = !text;
+}
+const fail = () => say('تعذّر الحفظ، تأكد من الإنترنت وجرّب مرة تانية');
+
+function put(item) { return setDoc(doc(orders, item.id), {...item}).catch(fail); }
+function drop(id) { return deleteDoc(doc(orders, id)).catch(fail); }
+
+function start() {
+  say('عم يتم التحميل...');
+  onAuthStateChanged(auth, u => {
+    if (unsub) unsub();
+    unsub = null;
+    if (!u || u.uid === '95oFQfHfpNZi2tNgjUC0oz8e1j73') { location.replace('./'); return; }
+    unsub = onSnapshot(orders, {includeMetadataChanges: true}, snap => {
+      items = snap.docs.map(d => ({...d.data()}));
+      ready = true;
+      say('');
+      $('sync').textContent = snap.metadata.hasPendingWrites ? '⏳ في تغييرات ناطرة النت' : navigator.onLine ? '✓ متزامن' : 'بلا نت';
+      render();
+    }, e => say(e.code === 'permission-denied' ? 'ما في صلاحية. تأكد من قواعد Firestore (Rules).' : 'تعذّر تحميل البيانات، أعد فتح الصفحة'));
+  });
+}
+
+const fmt = t => new Date(t).toLocaleString('ar-SY-u-nu-latn', {dateStyle: 'medium', timeStyle: 'short'});
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function button(text, cls, fn) {
+  const b = el('button', text, cls);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+}
+
+function render() {
+  const done = items.filter(i => i.doneAt).length;
+  $('tabWait').textContent = 'بانتظار الصباغة (' + (items.length - done) + ')';
+  $('tabDone').textContent = 'السجل (' + done + ')';
+  $('tabWait').className = view === 'wait' ? 'on' : '';
+  $('tabDone').className = view === 'done' ? 'on' : '';
+
+  const q = $('search').value.trim().toLowerCase();
+  const shown = items
+    .filter(i => (view === 'done') === Boolean(i.doneAt))
+    .filter(i => !q || FIELDS.some(f => String(i[f] || '').toLowerCase().includes(q)))
+    .sort((a, b) => (b.doneAt || b.createdAt) - (a.doneAt || a.createdAt));
+
+  $('list').replaceChildren(...shown.map(i => {
+    const card = el('div', '', i.doneAt ? 'card item ok' : 'card item');
+    const top = el('div', '', 'top');
+    top.append(el('b', 'زبون ' + i.customer), el('span', i.doneAt ? '✓ تمت الصباغة' : 'بالانتظار', 'badge'));
+    const info = el('div', '', 'info');
+    for (const [name, value] of [['القماش', i.fabric], ['اللون', i.color], ['رقم الصبغة', i.dye], ['رقم الماكينة', i.machine || '-']]) {
+      const box = el('div');
+      box.append(el('small', name), document.createTextNode(value));
+      info.append(box);
+    }
+    card.append(top, info, el('small', i.doneAt ? 'تاريخ الصباغة: ' + fmt(i.doneAt) : 'أُضيف: ' + fmt(i.createdAt)));
+    const row = el('div', '', 'row');
+    row.append(
+      i.doneAt
+        ? button('إلغاء العلامة', '', () => put({...i, doneAt: null}))
+        : button('✔ تمت الصباغة', 'done', () => put({...i, doneAt: Date.now()})),
+      button('تعديل', '', () => {
+        editId = i.id;
+        FIELDS.forEach(f => $(f).value = i[f] || '');
+        $('save').textContent = 'حفظ التعديل';
+        scrollTo({top: 0, behavior: 'smooth'});
+      }),
+      button('حذف', 'del', e => {
+        const b = e.currentTarget;
+        if (b.dataset.sure) {
+          if (editId === i.id) resetForm();
+          drop(i.id);
+          return;
+        }
+        b.dataset.sure = '1';
+        b.textContent = 'اضغط للتأكيد';
+        setTimeout(() => { delete b.dataset.sure; b.textContent = 'حذف'; }, 3000);
+      })
+    );
+    card.append(row);
+    return card;
+  }));
+  if (!shown.length) $('list').append(el('div', 'لا يوجد بيانات', 'empty'));
+
+  for (const [listId, field] of [['fabrics', 'fabric'], ['colors', 'color']]) {
+    $(listId).replaceChildren(...[...new Set(items.map(i => i[field]))].map(v => {
+      const o = el('option'); o.value = v; return o;
+    }));
+  }
+}
+
+function resetForm() {
+  editId = null;
+  $('form').reset();
+  $('save').textContent = 'إضافة';
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if (!ready) return;
+  const data = {};
+  FIELDS.forEach(f => data[f] = $(f).value.trim());
+  if (FIELDS.some(f => !data[f])) return say('عبّي كل الخانات');
+  const old = items.find(i => i.id === editId);
+  if (!old) view = 'wait';
+  put(old ? {...old, ...data} : {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), createdAt: Date.now(), doneAt: null, ...data});
+  resetForm(); render();
+};
+
+$('tabWait').onclick = () => { view = 'wait'; render(); };
+$('tabDone').onclick = () => { view = 'done'; render(); };
+$('search').oninput = render;
+$('signout').onclick = e => {
+  const b = e.currentTarget;
+  if (b.dataset.sure) return signOut(auth);
+  b.dataset.sure = '1'; b.textContent = 'اضغط للتأكيد';
+  setTimeout(() => { delete b.dataset.sure; b.textContent = 'تسجيل خروج'; }, 3000);
+};
+try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+
+function download(filename, text, type) {
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([text], {type}));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$('backup').onclick = () => download('dyeing-backup.json', JSON.stringify(items), 'application/json');
+
+$('csv').onclick = () => {
+  const cell = v => {
+    let s = String(v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const rows = [['رقم الزبون', 'نوع القماش', 'اللون', 'رقم الصبغة', 'رقم الماكينة', 'تاريخ الإضافة', 'تاريخ الصباغة']]
+    .concat(items.map(i => [...FIELDS.map(f => i[f] || ''), fmt(i.createdAt), i.doneAt ? fmt(i.doneAt) : '']));
+  download('dyeing-log.csv', '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'), 'text/csv');
+};
+
+$('restore').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data) || !data.every(i => i && FIELDS.every(f => typeof i[f] === 'string' || (f === 'machine' && i[f] === undefined)))) throw 0;
+    if (!ready) throw 0;
+    data.forEach((i, n) => put({...i, id: String(i.id || 'r' + n).replace(/[^\w-]/g, '')}));
+  } catch (err) { say('الملف غير صالح'); }
+  e.target.value = '';
+};
+
+render();
+start();
+</script>
+</body>
+</html>
